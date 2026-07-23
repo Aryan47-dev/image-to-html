@@ -5,6 +5,7 @@ import { CLIENTS, CLIENT_OPTIONS } from "@/lib/clients";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+const MAX_ASSET_COUNT = 50;
 
 function stripFences(s) {
   return s.replace(/^\s*```(?:html)?\s*\n?/i, "").replace(/\n?```\s*$/, "");
@@ -18,17 +19,20 @@ function composeHtml(fragment, clientId) {
 export default function EmailRecreator() {
   const [file, setFile] = useState(null);
   const [imageUrl, setImageUrl] = useState(null);
+  const [assets, setAssets] = useState([]); // [{ id, file, previewUrl }]
   const [html, setHtml] = useState("");
   const [status, setStatus] = useState("idle"); // idle | streaming | done | error
   const [error, setError] = useState("");
   const [view, setView] = useState("preview");
   const [copied, setCopied] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [assetsDragging, setAssetsDragging] = useState(false);
   const [client, setClient] = useState("none");
 
   const abortRef = useRef(null);
   const rawRef = useRef("");
   const fileInputRef = useRef(null);
+  const assetsInputRef = useRef(null);
   const codeRef = useRef(null);
   const activeClientRef = useRef("none");
 
@@ -56,6 +60,45 @@ export default function EmailRecreator() {
     setStatus("idle");
   }
 
+  function handleAssetFiles(fileList) {
+    const incoming = [...(fileList || [])];
+    if (!incoming.length) return;
+    if (assets.length + incoming.length > MAX_ASSET_COUNT) {
+      setError(`Too many asset images (max ${MAX_ASSET_COUNT}).`);
+      setStatus("error");
+      return;
+    }
+    for (const next of incoming) {
+      if (!ALLOWED_TYPES.includes(next.type)) {
+        setError(`Unsupported file type: ${next.type || "unknown"}. Use PNG, JPEG, WebP, or GIF.`);
+        setStatus("error");
+        return;
+      }
+      if (next.size > MAX_BYTES) {
+        setError("Each asset image must be under 10MB.");
+        setStatus("error");
+        return;
+      }
+    }
+    setAssets((prev) => [
+      ...prev,
+      ...incoming.map((f) => ({
+        id: crypto.randomUUID(),
+        file: f,
+        previewUrl: URL.createObjectURL(f),
+      })),
+    ]);
+    setError("");
+  }
+
+  function removeAsset(id) {
+    setAssets((prev) => {
+      const target = prev.find((a) => a.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((a) => a.id !== id);
+    });
+  }
+
   useEffect(() => {
     function onPaste(e) {
       const item = [...(e.clipboardData?.items || [])].find((i) => i.kind === "image");
@@ -71,6 +114,10 @@ export default function EmailRecreator() {
       setImageUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return null;
+      });
+      setAssets((prev) => {
+        prev.forEach((a) => URL.revokeObjectURL(a.previewUrl));
+        return [];
       });
     };
   }, []);
@@ -96,6 +143,7 @@ export default function EmailRecreator() {
       const fd = new FormData();
       fd.append("image", file);
       fd.append("client", client);
+      assets.forEach((a) => fd.append("assets", a.file));
       const res = await fetch("/api/generate", {
         method: "POST",
         body: fd,
@@ -205,6 +253,68 @@ export default function EmailRecreator() {
               or click to browse, or paste from clipboard — PNG, JPEG, WebP, GIF up to 10MB
             </p>
           </div>
+        )}
+      </div>
+
+      <div
+        onClick={() => assetsInputRef.current?.click()}
+        onDragOver={(e) => e.preventDefault()}
+        onDragEnter={(e) => {
+          e.preventDefault();
+          setAssetsDragging(true);
+        }}
+        onDragLeave={() => setAssetsDragging(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setAssetsDragging(false);
+          handleAssetFiles(e.dataTransfer.files);
+        }}
+        className={`cursor-pointer rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
+          assetsDragging
+            ? "border-blue-500 bg-blue-500/10"
+            : "border-gray-300 hover:border-gray-400 dark:border-gray-700 dark:hover:border-gray-500"
+        }`}
+      >
+        <input
+          ref={assetsInputRef}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={(e) => {
+            handleAssetFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        {assets.length ? (
+          <div className="flex flex-wrap justify-center gap-3">
+            {assets.map((a) => (
+              <div key={a.id} className="relative" onClick={(e) => e.stopPropagation()}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={a.previewUrl}
+                  alt={a.file.name}
+                  className="h-16 w-16 rounded-md border border-gray-200 object-cover shadow-sm dark:border-gray-700"
+                />
+                <button
+                  type="button"
+                  onClick={() => removeAsset(a.id)}
+                  className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-gray-800 text-xs text-white hover:bg-red-600"
+                  aria-label={`Remove ${a.file.name}`}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <div className="flex h-16 w-16 items-center justify-center text-xs text-gray-500">
+              add more
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-gray-500">
+            Optional: drop or click to add the individual image assets used in the screenshot,
+            so they're inserted automatically instead of placeholders
+          </p>
         )}
       </div>
 

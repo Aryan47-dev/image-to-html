@@ -9,7 +9,7 @@ STRICT REQUIREMENTS:
 - Fonts: font-family: Arial, sans-serif everywhere. No other web-safe stacks, no web fonts, no @import, no <link>.
 - Font sizes: headings use font-size:28px (font-weight:bold); body/paragraph text uses font-size:16px. Do not estimate other sizes from the screenshot — use these two fixed sizes for headings and paragraphs respectively.
 - No external resources: no external stylesheets or scripts. No JavaScript.
-- Images in the screenshot: replace photos/illustrations with a placeholder https://placehold.co/{width}x{height} image at matching dimensions, with descriptive alt text and inline width/height attributes. The placeholder image box must be plain (background color and dimensions only) — do not add an arrow, chevron, or any other icon/graphic inside or on top of it. Recreate logos as styled text when feasible. Recreate icons, buttons, dividers, and simple shapes with HTML/CSS (background-color, border, border-radius), not images.
+- Images in the screenshot: after the screenshot, you may be given one or more separate asset images, each immediately preceded by a text line stating its exact URL. For every photo/illustration in the screenshot, visually compare it against the provided asset images; if one matches, emit a real <img src="{that exact URL}" alt="..." width="{w}" height="{h}"> at that location, using the URL string exactly as given — never invent, guess, or modify a URL. If a photo/illustration in the screenshot has no matching provided asset, fall back to a placeholder https://placehold.co/{width}x{height} image at matching dimensions, with descriptive alt text and inline width/height attributes; the placeholder image box must be plain (background color and dimensions only) — do not add an arrow, chevron, or any other icon/graphic inside or on top of it. Recreate logos as styled text when feasible. Recreate icons, buttons, dividers, and simple shapes with HTML/CSS (background-color, border, border-radius), not images.
 - Do NOT add any arrow, chevron, or diagonal-arrow badge (e.g. a small circle containing ↗ or similar) anywhere near or on top of a product/content image, even if one appears in the screenshot as a "quick view", "expand", or wishlist-style UI icon. Omit that icon entirely — leave the image box clean with no overlay of any kind.
 - Buttons: table-cell based "bulletproof" buttons (a padded <td> with background-color and an <a> with inline styles), not <button> elements.
 - Match the screenshot as faithfully as possible: colors (estimate hex values), spacing, font weights, alignment, and ALL text content exactly as written (font sizes follow the fixed heading/paragraph rule above, not the screenshot). Transcribe the text character-for-character; do not paraphrase or omit content.
@@ -29,7 +29,7 @@ STRICT REQUIREMENTS:
 - Fonts: font-family: Arial, sans-serif everywhere. No other web-safe stacks, no web fonts, no @import, no <link>.
 - Font sizes: headings use font-size:28px (font-weight:bold); body/paragraph text uses font-size:16px. Do not estimate other sizes from the screenshot — use these two fixed sizes for headings and paragraphs respectively.
 - No external resources: no external stylesheets or scripts. No JavaScript.
-- Images in the screenshot: replace photos/illustrations with a placeholder https://placehold.co/{width}x{height} image at matching dimensions, with descriptive alt text and inline width/height attributes. The placeholder image box must be plain (background color and dimensions only) — do not add an arrow, chevron, or any other icon/graphic inside or on top of it. Recreate logos as styled text when feasible. Recreate icons, buttons, dividers, and simple shapes with HTML/CSS (background-color, border, border-radius), not images.
+- Images in the screenshot: after the screenshot, you may be given one or more separate asset images, each immediately preceded by a text line stating its exact URL. For every photo/illustration in the screenshot, visually compare it against the provided asset images; if one matches, emit a real <img src="{that exact URL}" alt="..." width="{w}" height="{h}"> at that location, using the URL string exactly as given — never invent, guess, or modify a URL. If a photo/illustration in the screenshot has no matching provided asset, fall back to a placeholder https://placehold.co/{width}x{height} image at matching dimensions, with descriptive alt text and inline width/height attributes; the placeholder image box must be plain (background color and dimensions only) — do not add an arrow, chevron, or any other icon/graphic inside or on top of it. Recreate logos as styled text when feasible. Recreate icons, buttons, dividers, and simple shapes with HTML/CSS (background-color, border, border-radius), not images.
 - Do NOT add any arrow, chevron, or diagonal-arrow badge (e.g. a small circle containing ↗ or similar) anywhere near or on top of a product/content image, even if one appears in the screenshot as a "quick view", "expand", or wishlist-style UI icon. Omit that icon entirely — leave the image box clean with no overlay of any kind.
 - Buttons: table-cell based "bulletproof" buttons (a padded <td> with background-color and an <a> with inline styles), not <button> elements.
 - Match the screenshot as faithfully as possible: colors (estimate hex values), spacing, font weights, alignment, and ALL text content exactly as written (font sizes follow the fixed heading/paragraph rule above, not the screenshot). Transcribe the text character-for-character; do not paraphrase or omit content. Only transcribe the promotional content — skip anything that is part of a header, navigation bar, or footer.
@@ -38,7 +38,7 @@ STRICT REQUIREMENTS:
 OUTPUT FORMAT:
 Output ONLY the raw <tr>...</tr> HTML for the content rows. Start immediately with <tr> and end with the closing </tr> of the last row. Do not wrap the output in markdown code fences. Do not add any commentary, explanation, or notes before or after the HTML.`;
 
-export function streamEmailHtml({ data, mimeType, fragment = false }) {
+export function streamEmailHtml({ data, mimeType, fragment = false, assets = [] }) {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
   return ai.models.generateContentStream({
     model: process.env.GEMINI_MODEL || "gemini-2.5-flash",
@@ -52,6 +52,10 @@ export function streamEmailHtml({ data, mimeType, fragment = false }) {
               ? "Recreate the promotional content of this email as HTML table rows only (no header/footer)."
               : "Recreate this email exactly as email-safe HTML.",
           },
+          ...assets.flatMap((asset) => [
+            { text: `Asset image — its exact URL is: ${asset.url}` },
+            { inlineData: { data: asset.data, mimeType: asset.mimeType } },
+          ]),
         ],
       },
     ],
