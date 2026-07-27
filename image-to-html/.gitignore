@@ -24,9 +24,6 @@
 .DS_Store
 *.pem
 
-# uploaded image assets (runtime-generated)
-/public/uploads/
-
 # debug
 npm-debug.log*
 yarn-debug.log*

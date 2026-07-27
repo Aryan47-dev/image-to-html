@@ -5,7 +5,6 @@ import { CLIENTS, CLIENT_OPTIONS } from "@/lib/clients";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-const MAX_ASSET_COUNT = 50;
 
 function stripFences(s) {
   return s.replace(/^\s*```(?:html)?\s*\n?/i, "").replace(/\n?```\s*$/, "");
@@ -16,23 +15,35 @@ function composeHtml(fragment, clientId) {
   return cfg ? cfg.header + fragment + cfg.footer : fragment;
 }
 
+function parseImageUrls(text) {
+  return text
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+const STAGE_LABELS = {
+  uploading: "Uploading…",
+  generating_layout: "Generating layout…",
+  completed: "Completed",
+};
+
 export default function EmailRecreator() {
   const [file, setFile] = useState(null);
   const [imageUrl, setImageUrl] = useState(null);
-  const [assets, setAssets] = useState([]); // [{ id, file, previewUrl }]
+  const [imageUrlsText, setImageUrlsText] = useState("");
   const [html, setHtml] = useState("");
   const [status, setStatus] = useState("idle"); // idle | streaming | done | error
+  const [stage, setStage] = useState("idle");
   const [error, setError] = useState("");
   const [view, setView] = useState("preview");
   const [copied, setCopied] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [assetsDragging, setAssetsDragging] = useState(false);
   const [client, setClient] = useState("none");
 
   const abortRef = useRef(null);
   const rawRef = useRef("");
   const fileInputRef = useRef(null);
-  const assetsInputRef = useRef(null);
   const codeRef = useRef(null);
   const activeClientRef = useRef("none");
 
@@ -60,45 +71,6 @@ export default function EmailRecreator() {
     setStatus("idle");
   }
 
-  function handleAssetFiles(fileList) {
-    const incoming = [...(fileList || [])];
-    if (!incoming.length) return;
-    if (assets.length + incoming.length > MAX_ASSET_COUNT) {
-      setError(`Too many asset images (max ${MAX_ASSET_COUNT}).`);
-      setStatus("error");
-      return;
-    }
-    for (const next of incoming) {
-      if (!ALLOWED_TYPES.includes(next.type)) {
-        setError(`Unsupported file type: ${next.type || "unknown"}. Use PNG, JPEG, WebP, or GIF.`);
-        setStatus("error");
-        return;
-      }
-      if (next.size > MAX_BYTES) {
-        setError("Each asset image must be under 10MB.");
-        setStatus("error");
-        return;
-      }
-    }
-    setAssets((prev) => [
-      ...prev,
-      ...incoming.map((f) => ({
-        id: crypto.randomUUID(),
-        file: f,
-        previewUrl: URL.createObjectURL(f),
-      })),
-    ]);
-    setError("");
-  }
-
-  function removeAsset(id) {
-    setAssets((prev) => {
-      const target = prev.find((a) => a.id === id);
-      if (target) URL.revokeObjectURL(target.previewUrl);
-      return prev.filter((a) => a.id !== id);
-    });
-  }
-
   useEffect(() => {
     function onPaste(e) {
       const item = [...(e.clipboardData?.items || [])].find((i) => i.kind === "image");
@@ -114,10 +86,6 @@ export default function EmailRecreator() {
       setImageUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return null;
-      });
-      setAssets((prev) => {
-        prev.forEach((a) => URL.revokeObjectURL(a.previewUrl));
-        return [];
       });
     };
   }, []);
@@ -135,6 +103,7 @@ export default function EmailRecreator() {
     abortRef.current = controller;
     activeClientRef.current = client;
     setStatus("streaming");
+    setStage("uploading");
     setError("");
     setHtml("");
     rawRef.current = "";
@@ -143,7 +112,7 @@ export default function EmailRecreator() {
       const fd = new FormData();
       fd.append("image", file);
       fd.append("client", client);
-      assets.forEach((a) => fd.append("assets", a.file));
+      fd.append("imageUrls", JSON.stringify(parseImageUrls(imageUrlsText)));
       const res = await fetch("/api/generate", {
         method: "POST",
         body: fd,
@@ -155,26 +124,51 @@ export default function EmailRecreator() {
         throw new Error(body?.error || `Request failed (${res.status})`);
       }
 
+      let sawFinal = false;
+      const handleEvent = (evt) => {
+        if (evt.type === "status") {
+          setStage(evt.stage);
+        } else if (evt.type === "html_chunk") {
+          rawRef.current += evt.text;
+          setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current));
+        } else if (evt.type === "html_final") {
+          rawRef.current = evt.text;
+          setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current));
+          sawFinal = true;
+        } else if (evt.type === "error") {
+          throw new Error(evt.message);
+        }
+      };
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
+      let buffer = "";
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        rawRef.current += decoder.decode(value, { stream: true });
-        setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current));
+        buffer += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, nl);
+          buffer = buffer.slice(nl + 1);
+          if (line.trim()) handleEvent(JSON.parse(line));
+        }
       }
-      rawRef.current += decoder.decode();
+      buffer += decoder.decode();
+      if (buffer.trim()) handleEvent(JSON.parse(buffer));
 
-      const finalHtml = stripFences(rawRef.current);
-      if (!/<[a-z][\s\S]*>/i.test(finalHtml)) {
-        throw new Error(
-          finalHtml.trim()
-            ? `The model did not return HTML: "${finalHtml.trim().slice(0, 200)}"`
-            : "The model returned an empty response. Try again."
-        );
+      if (!sawFinal) {
+        const finalHtml = stripFences(rawRef.current);
+        if (!/<[a-z][\s\S]*>/i.test(finalHtml)) {
+          throw new Error(
+            finalHtml.trim()
+              ? `The model did not return HTML: "${finalHtml.trim().slice(0, 200)}"`
+              : "The model returned an empty response. Try again."
+          );
+        }
       }
-      setHtml(composeHtml(finalHtml, activeClientRef.current));
       setStatus("done");
+      setStage("completed");
     } catch (err) {
       if (err.name === "AbortError") return;
       setError(err.message);
@@ -256,66 +250,17 @@ export default function EmailRecreator() {
         )}
       </div>
 
-      <div
-        onClick={() => assetsInputRef.current?.click()}
-        onDragOver={(e) => e.preventDefault()}
-        onDragEnter={(e) => {
-          e.preventDefault();
-          setAssetsDragging(true);
-        }}
-        onDragLeave={() => setAssetsDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setAssetsDragging(false);
-          handleAssetFiles(e.dataTransfer.files);
-        }}
-        className={`cursor-pointer rounded-xl border-2 border-dashed p-4 text-center transition-colors ${
-          assetsDragging
-            ? "border-blue-500 bg-blue-500/10"
-            : "border-gray-300 hover:border-gray-400 dark:border-gray-700 dark:hover:border-gray-500"
-        }`}
-      >
-        <input
-          ref={assetsInputRef}
-          type="file"
-          multiple
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          className="hidden"
-          onChange={(e) => {
-            handleAssetFiles(e.target.files);
-            e.target.value = "";
-          }}
+      <div className="flex flex-col gap-1.5">
+        <textarea
+          value={imageUrlsText}
+          onChange={(e) => setImageUrlsText(e.target.value)}
+          placeholder="Optional: paste image URLs here, one per line, in the same top-to-bottom order they appear in the screenshot"
+          rows={4}
+          className="w-full resize-y rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm dark:border-gray-700 dark:bg-gray-900"
         />
-        {assets.length ? (
-          <div className="flex flex-wrap justify-center gap-3">
-            {assets.map((a) => (
-              <div key={a.id} className="relative" onClick={(e) => e.stopPropagation()}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={a.previewUrl}
-                  alt={a.file.name}
-                  className="h-16 w-16 rounded-md border border-gray-200 object-cover shadow-sm dark:border-gray-700"
-                />
-                <button
-                  type="button"
-                  onClick={() => removeAsset(a.id)}
-                  className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-gray-800 text-xs text-white hover:bg-red-600"
-                  aria-label={`Remove ${a.file.name}`}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            <div className="flex h-16 w-16 items-center justify-center text-xs text-gray-500">
-              add more
-            </div>
-          </div>
-        ) : (
-          <p className="text-sm text-gray-500">
-            Optional: drop or click to add the individual image assets used in the screenshot,
-            so they're inserted automatically instead of placeholders
-          </p>
-        )}
+        <p className="text-xs text-gray-500">
+          {parseImageUrls(imageUrlsText).length} URL{parseImageUrls(imageUrlsText).length === 1 ? "" : "s"} — assigned in order to detected images; any leftover image position falls back to a placeholder
+        </p>
       </div>
 
       <div className="flex items-center gap-3">
@@ -350,7 +295,7 @@ export default function EmailRecreator() {
         {streaming && (
           <span className="flex items-center gap-2 text-sm text-gray-500">
             <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
-            Generating…
+            {STAGE_LABELS[stage] ?? "Generating…"}
           </span>
         )}
       </div>
