@@ -15,11 +15,26 @@ function composeHtml(fragment, clientId) {
   return cfg ? cfg.header + fragment + cfg.footer : fragment;
 }
 
+function parseImageUrls(text) {
+  return text
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+const STAGE_LABELS = {
+  uploading: "Uploading…",
+  generating_layout: "Generating layout…",
+  completed: "Completed",
+};
+
 export default function EmailRecreator() {
   const [file, setFile] = useState(null);
   const [imageUrl, setImageUrl] = useState(null);
+  const [imageUrlsText, setImageUrlsText] = useState("");
   const [html, setHtml] = useState("");
   const [status, setStatus] = useState("idle"); // idle | streaming | done | error
+  const [stage, setStage] = useState("idle");
   const [error, setError] = useState("");
   const [view, setView] = useState("preview");
   const [copied, setCopied] = useState(false);
@@ -88,6 +103,7 @@ export default function EmailRecreator() {
     abortRef.current = controller;
     activeClientRef.current = client;
     setStatus("streaming");
+    setStage("uploading");
     setError("");
     setHtml("");
     rawRef.current = "";
@@ -96,6 +112,7 @@ export default function EmailRecreator() {
       const fd = new FormData();
       fd.append("image", file);
       fd.append("client", client);
+      fd.append("imageUrls", JSON.stringify(parseImageUrls(imageUrlsText)));
       const res = await fetch("/api/generate", {
         method: "POST",
         body: fd,
@@ -107,26 +124,51 @@ export default function EmailRecreator() {
         throw new Error(body?.error || `Request failed (${res.status})`);
       }
 
+      let sawFinal = false;
+      const handleEvent = (evt) => {
+        if (evt.type === "status") {
+          setStage(evt.stage);
+        } else if (evt.type === "html_chunk") {
+          rawRef.current += evt.text;
+          setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current));
+        } else if (evt.type === "html_final") {
+          rawRef.current = evt.text;
+          setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current));
+          sawFinal = true;
+        } else if (evt.type === "error") {
+          throw new Error(evt.message);
+        }
+      };
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
+      let buffer = "";
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        rawRef.current += decoder.decode(value, { stream: true });
-        setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current));
+        buffer += decoder.decode(value, { stream: true });
+        let nl;
+        while ((nl = buffer.indexOf("\n")) !== -1) {
+          const line = buffer.slice(0, nl);
+          buffer = buffer.slice(nl + 1);
+          if (line.trim()) handleEvent(JSON.parse(line));
+        }
       }
-      rawRef.current += decoder.decode();
+      buffer += decoder.decode();
+      if (buffer.trim()) handleEvent(JSON.parse(buffer));
 
-      const finalHtml = stripFences(rawRef.current);
-      if (!/<[a-z][\s\S]*>/i.test(finalHtml)) {
-        throw new Error(
-          finalHtml.trim()
-            ? `The model did not return HTML: "${finalHtml.trim().slice(0, 200)}"`
-            : "The model returned an empty response. Try again."
-        );
+      if (!sawFinal) {
+        const finalHtml = stripFences(rawRef.current);
+        if (!/<[a-z][\s\S]*>/i.test(finalHtml)) {
+          throw new Error(
+            finalHtml.trim()
+              ? `The model did not return HTML: "${finalHtml.trim().slice(0, 200)}"`
+              : "The model returned an empty response. Try again."
+          );
+        }
       }
-      setHtml(composeHtml(finalHtml, activeClientRef.current));
       setStatus("done");
+      setStage("completed");
     } catch (err) {
       if (err.name === "AbortError") return;
       setError(err.message);
@@ -208,6 +250,19 @@ export default function EmailRecreator() {
         )}
       </div>
 
+      <div className="flex flex-col gap-1.5">
+        <textarea
+          value={imageUrlsText}
+          onChange={(e) => setImageUrlsText(e.target.value)}
+          placeholder="Optional: paste image URLs here, one per line, in the same top-to-bottom order they appear in the screenshot"
+          rows={4}
+          className="w-full resize-y rounded-xl border border-gray-300 bg-white px-3 py-2.5 text-sm dark:border-gray-700 dark:bg-gray-900"
+        />
+        <p className="text-xs text-gray-500">
+          {parseImageUrls(imageUrlsText).length} URL{parseImageUrls(imageUrlsText).length === 1 ? "" : "s"} — assigned in order to detected images; any leftover image position falls back to a placeholder
+        </p>
+      </div>
+
       <div className="flex items-center gap-3">
         <select
           value={client}
@@ -240,7 +295,7 @@ export default function EmailRecreator() {
         {streaming && (
           <span className="flex items-center gap-2 text-sm text-gray-500">
             <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
-            Generating…
+            {STAGE_LABELS[stage] ?? "Generating…"}
           </span>
         )}
       </div>
