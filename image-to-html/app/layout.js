@@ -12,8 +12,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata = {
-  title: "Email to HTML",
-  description: "Recreate an email screenshot as email-safe HTML with Gemini",
+  title: "Screenshot to HTML",
+  description: "Convert email and landing page screenshots to production-ready HTML with Gemini",
 };
 
 export default function RootLayout({ children }) {
