@@ -15,6 +15,8 @@ function stripFences(s) {
 
 const STAGE_LABELS = {
   uploading: "Uploading…",
+  analyzing_design: "Analyzing design…",
+  building_page: "Building page…",
   generating_layout: "Generating layout…",
   completed: "Completed",
 };
@@ -125,9 +127,10 @@ export default function LandingRecreator() {
       const handleEvent = (evt) => {
         if (evt.type === "status") {
           setStage(evt.stage);
+        } else if (evt.type === "audit") {
+          // Audit received — keep analyzing/building UX; no UI dump needed
         } else if (evt.type === "html_chunk") {
           rawRef.current += evt.text;
-          // Stream to code view only — incomplete HTML breaks iframe preview
           setCodeHtml(stripFences(rawRef.current));
         } else if (evt.type === "html_final") {
           rawRef.current = evt.text;
@@ -206,6 +209,7 @@ export default function LandingRecreator() {
   const streaming = status === "streaming";
   const hasOutput = codeHtml.length > 0;
   const previewReady = previewHtml.length > 0;
+  const showCompare = Boolean(imageUrl && previewReady && view === "preview");
 
   return (
     <div className="flex flex-col gap-6">
@@ -288,6 +292,13 @@ export default function LandingRecreator() {
         </div>
       )}
 
+      {streaming && !hasOutput && (
+        <div className="flex items-center gap-3 rounded-xl border border-gray-200 bg-gray-50 px-4 py-8 text-sm text-gray-500 dark:border-gray-800 dark:bg-gray-900">
+          <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
+          {STAGE_LABELS[stage] ?? "Generating…"}
+        </div>
+      )}
+
       {hasOutput && (
         <div className="overflow-hidden rounded-xl border border-gray-200 dark:border-gray-800">
           <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-800 dark:bg-gray-900">
@@ -323,19 +334,51 @@ export default function LandingRecreator() {
           </div>
           {view === "preview" ? (
             previewReady ? (
-              <iframe
-                key={previewKeyRef.current}
-                sandbox="allow-scripts allow-same-origin"
-                srcDoc={previewHtml}
-                title="Landing page preview"
-                className="h-[70vh] w-full bg-white"
-              />
+              showCompare ? (
+                <div className="grid h-[70vh] grid-cols-1 lg:grid-cols-2">
+                  <div className="flex flex-col border-b border-gray-200 lg:border-b-0 lg:border-r dark:border-gray-800">
+                    <div className="border-b border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-gray-900">
+                      Screenshot
+                    </div>
+                    <div className="flex-1 overflow-auto bg-gray-100 p-3 dark:bg-gray-950">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={imageUrl}
+                        alt="Source screenshot"
+                        className="mx-auto w-full max-w-full object-contain"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-col">
+                    <div className="border-b border-gray-200 bg-gray-50 px-3 py-1.5 text-xs font-medium uppercase tracking-wide text-gray-500 dark:border-gray-800 dark:bg-gray-900">
+                      Preview
+                    </div>
+                    <iframe
+                      key={previewKeyRef.current}
+                      sandbox="allow-scripts allow-same-origin"
+                      srcDoc={previewHtml}
+                      title="Landing page preview"
+                      className="min-h-0 flex-1 w-full bg-white"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <iframe
+                  key={previewKeyRef.current}
+                  sandbox="allow-scripts allow-same-origin"
+                  srcDoc={previewHtml}
+                  title="Landing page preview"
+                  className="h-[70vh] w-full bg-white"
+                />
+              )
             ) : (
-              <div
-                className="flex h-[70vh] flex-col items-center justify-center gap-3 bg-gray-50 text-gray-500 dark:bg-gray-900"
-              >
+              <div className="flex h-[70vh] flex-col items-center justify-center gap-3 bg-gray-50 text-gray-500 dark:bg-gray-900">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
-                <p className="text-sm">Building preview… switch to Code to watch the HTML stream.</p>
+                <p className="text-sm">
+                  {STAGE_LABELS[stage] === "Analyzing design…"
+                    ? "Analyzing design…"
+                    : "Building preview… switch to Code to watch the HTML stream."}
+                </p>
               </div>
             )
           ) : (

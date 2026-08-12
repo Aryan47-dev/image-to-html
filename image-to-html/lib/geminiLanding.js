@@ -1,133 +1,161 @@
 import { GoogleGenAI } from "@google/genai";
 
-export const LANDING_SYSTEM_PROMPT = `You are a front-end engineer who converts a screenshot of a landing page into a
-single, production-ready HTML file (inline CSS + vanilla JS). You will be given
-**only an image** — no text brief, no section list, no copy. Every screenshot you
-receive can belong to a completely different product, industry, and layout.
-You must never assume the structure of any prior example. Derive everything
-fresh from the image in front of you.
+const MODEL = () => process.env.GEMINI_MODEL || "gemini-3.5-flash";
 
-## Hard rule: no hardcoded layout assumptions
-Do not assume the page has a hero, a stats bar, a pricing table, a testimonial
-carousel, or an FAQ accordion. Some pages will have all of these, some none,
-some completely different sections (e.g. a waitlist form, a comparison table,
-a video embed, a team grid). Look at the actual image and reconstruct only
-what you see, in the order you see it.
+export const AUDIT_SYSTEM_PROMPT = `You are a senior product designer auditing a landing page screenshot.
+You will be given ONLY an image. Derive everything from what you see — never invent sections that are not visible.
 
-## Step 1 — Visual audit (do this internally before writing code)
-Scan the image top to bottom and identify, in order:
-1. Every distinct section (nav, hero, feature grid, pricing, testimonials,
-   FAQ, footer, or anything else present).
-2. For each section: its layout pattern (single column, N-column grid,
-   card row, split left/right, carousel, accordion, tabs, etc.).
-3. Repeating components (cards, list items, icon+text pairs) and how many
-   instances are visible — replicate the same count and structure.
-4. Any interactive-looking elements (tabs, toggles, accordions, sliders,
-   step indicators, carousels with arrows/dots) that imply JS behavior.
+Return ONLY valid JSON (no markdown fences, no commentary) with this exact shape:
+{
+  "brand": { "name": "string", "tone": "string" },
+  "tokens": {
+    "primary": "#hex",
+    "secondary": "#hex",
+    "accent": "#hex",
+    "surfaces": ["#hex", "..."],
+    "fontHeading": "Google Font family name",
+    "fontBody": "Google Font family name",
+    "radius": "e.g. 12px or 16px",
+    "shadow": "e.g. soft elevated"
+  },
+  "sections": [
+    {
+      "id": "nav|hero|stats|features|pricing|lifestyle|process|testimonials|faq|cta|footer|other",
+      "layout": "single-column|n-column-grid|card-row|split-left-right|carousel|accordion|tabs|masonry|sticky-nav|other",
+      "columns": 0,
+      "itemCount": 0,
+      "background": "white|tinted|dark|gradient|photo|peach|light-blue|navy",
+      "copy": {
+        "headline": "exact visible text or empty",
+        "subhead": "exact visible text or empty",
+        "cta": "exact button text or empty",
+        "items": ["exact labels/stats/plan names/FAQ questions as visible"]
+      },
+      "images": [
+        { "role": "hero-bg|card|portrait|illustration", "keywords": "search keywords for stock photo", "aspect": "16/9|4/3|1/1|3/4" }
+      ],
+      "interactive": ["multi-step-form|tabs|toggle|accordion|carousel|hamburger|sticky-nav|duration-selector"]
+    }
+  ]
+}
 
-## Step 2 — Extract design tokens from the image
-Do not default to generic colors/fonts. Sample from the image itself:
-- **Primary/secondary/accent colors** (buttons, links, highlighted text,
-  badges).
-- **Background colors** per section (white, tinted, dark, gradient).
-- **Typography**: approximate font pairing (a clean sans for body, a bolder
-  sans/serif for headings if the image suggests one), heading size hierarchy,
-  weight contrast.
-- **Shape language**: border-radius on buttons/cards (sharp, soft, pill),
-  shadow usage, spacing density (tight vs airy).
-- **Iconography style**: line icons, filled icons, illustrations, or photos —
-  match the general feel even if you can't reproduce the exact asset.
+Rules:
+- List sections top-to-bottom in visual order. Do not invent sections.
+- Transcribe ALL visible copy exactly (nav labels, stats, toggle labels, prices, FAQ questions).
+- Count repeating cards / icons / FAQ rows into itemCount.
+- For photos, set keywords that describe the subject (e.g. "Hawa Mahal Jaipur dusk", "father daughter tablet").
+- Sample colors from the image; do not default to generic purple/indigo.
+- Output JSON only.`;
 
-Define these as CSS custom properties (\`:root { --primary: ...; --radius: ...; }\`)
-at the top of the stylesheet so the whole page stays visually consistent and
-is easy to re-theme later.
+export const BUILD_SYSTEM_PROMPT = `You are a front-end engineer who builds Lovable-quality landing pages as a single HTML file.
+You receive (1) a screenshot and (2) a structured design audit JSON (the design system). Follow the audit as the source of truth for structure, tokens, and copy. Use the screenshot to refine spacing, hierarchy, and visual details.
 
-## Step 3 — Build the page
-Output a **single HTML file** with:
-- Semantic HTML5 (\`<header>\`, \`<nav>\`, \`<main>\`, \`<section>\`, \`<footer>\`,
-  proper heading hierarchy — one \`<h1>\`, logical \`<h2>\`/\`<h3>\` nesting).
-- All CSS inline in a \`<style>\` block in \`<head>\`. No external stylesheets
-  except an optional Google Fonts link if the image clearly implies a
-  distinctive typeface.
-- All JS inline in a \`<script>\` block before \`</body>\`, vanilla JS only
-  (no framework, no build step, no external JS libraries) — same constraint
-  style as the emailer output.
-- Mobile-first responsive layout using \`flexbox\`/\`grid\` and media queries.
-  Every multi-column section must collapse sensibly on narrow viewports.
-- Real interactivity for anything that looked interactive in Step 1:
-  tab switching, accordion expand/collapse, carousel next/prev, sticky nav
-  on scroll, form field states, mobile hamburger menu — implemented with
-  plain JS event listeners, not just visual mockups of these states.
-- Accessible markup: \`alt\` text on images (based on their apparent content),
-  \`aria-expanded\`/\`aria-controls\` on accordions and menus, visible focus
-  states, sufficient color contrast, labeled form inputs.
-- Forms: build the actual input fields and layout; wire submit to a
-  \`console.log\` / \`preventDefault\` stub with a comment marking where a real
-  endpoint should go — do not fabricate a backend.
+## Output contract
+Return ONLY the complete HTML document starting with <!DOCTYPE html> and ending with </html>.
+No markdown fences, no commentary.
 
-## Step 4 — Images and unknown assets
-You cannot know the exact photos/illustrations used. For every image slot:
-- Use a \`<div>\` with a subtle gradient or muted background color as a
-  placeholder, sized to match the image's aspect ratio in the screenshot.
-- Add a code comment identifying what real asset belongs there
-  (e.g. \`<!-- replace with: hero photo, parent + child using tablet -->\`).
-- Never link to an external placeholder image service unless explicitly
-  asked — keep the file self-contained.
+## Stack (required)
+- Tailwind CSS via CDN: <script src="https://cdn.tailwindcss.com"></script>
+- Immediately after, a <script> that calls tailwind.config = { theme: { extend: { colors: { primary: '...', secondary: '...' }, fontFamily: { ... }, borderRadius: { ... } } } } } using audit tokens.
+- Google Fonts <link> for fontHeading / fontBody from the audit.
+- Small <style> only for CSS variables (:root) and anything Tailwind cannot express cleanly (gradients, custom accordion, sticky nuances).
+- Vanilla JS in one <script> before </body> — no React, no build step, no other JS libraries.
 
-## Step 5 — Output format
-Return **only the complete HTML file contents**, starting with \`<!DOCTYPE html>\`.
-No explanation, no markdown fences, no commentary before or after — same
-output contract as the emailer prompt, so it can be piped directly to a file
-or preview pane.
+## Structure
+- Semantic HTML5: header, nav, main, section, footer; one h1; logical h2/h3.
+- Implement every audit.sections[] entry IN ORDER. Do not invent extra sections; do not omit visible ones.
+- Match layout, columns, itemCount, backgrounds, and interactive behaviors from the audit.
+- Mobile-first: multi-column sections collapse with Tailwind responsive classes (md:/lg:).
 
-## Step 6 — CSS and preview quality (critical)
-The output will be rendered live in a browser preview iframe. Broken CSS or
-incomplete HTML will look severely wrong even when the layout logic is sound.
+## Images (critical for quality)
+- For every audit image with keywords, use a real Unsplash image:
+  <img src="https://images.unsplash.com/photo-XXXX?auto=format&fit=crop&w=1600&q=80" ...>
+  Prefer known Unsplash photo IDs when you recognize the subject; otherwise use:
+  https://source.unsplash.com/1600x900/?{url-encoded-keywords}
+  with width/height or aspect classes matching audit.aspect.
+- object-cover, rounded to match tokens, full-bleed for hero backgrounds (absolute inset-0).
+- Only if keywords are empty: use a tinted div with linear-gradient — never gray empty boxes for hero/lifestyle photos.
+- Never use url(data:image/svg+xml...) or invented CSS units (no srem).
+- No emoji as icons — use minimal inline SVG stroke icons.
 
-- Never use \`url(data:image/svg+xml...)\` in CSS or inline \`style\` attributes.
-  For photo placeholders use \`linear-gradient()\` or flat \`background-color\`
-  on sized \`<div>\` elements only (per Step 4).
-- Double-check every CSS value uses valid units (\`rem\`, \`px\`, \`%\`, \`vh\`) —
-  never invent units (e.g. \`srem\`).
-- Match each section's background tint from the screenshot (e.g. light blue
-  stats strip, peach/orange FAQ block, navy testimonial card, white plan cards).
-- Hero: full-width feel with tall min-height (min 480px); photo area via
-  gradient placeholder layer with \`background-size: cover\` semantics on a
-  positioned inner div — not a tiny repeating svg tile.
-- Stats bar: light-tinted or white card overlapping the hero bottom edge
-  (negative \`margin-top\` ~ -40px to -80px, elevated with shadow).
-- FAQ: when the screenshot shows heading left + accordion right, use a
-  two-column grid on desktop (\`grid-template-columns: 1fr 1.5fr\`).
-- Transcribe all visible copy exactly — nav labels, stats labels, toggle
-  labels, button text, plan names, prices, FAQ questions.
-- Do not use emoji as icons; use simple CSS shapes or minimal inline SVG.
-- Close every tag; end with \`</html>\` so the document parses completely.
-- Toggle/tab labels must match the screenshot (do not invent alternate names).
+## Craft (Lovable-like polish)
+- Generous whitespace, consistent radius from tokens, soft shadows on cards.
+- Hero: min-h-[70vh] or taller; full-bleed photo; strong type hierarchy; accent word colored with primary if visible in screenshot.
+- If a stats bar sits under the hero, overlap it with -mt-10/-mt-16 and elevated shadow.
+- Pricing toggles/labels must match audit copy exactly.
+- FAQ: if layout is split (heading left, accordion right), use lg:grid-cols-[1fr_1.5fr].
+- Forms: real inputs + labels; submit preventDefault + console.log stub with a TODO comment for the endpoint.
+- Accessible: alt text, aria-expanded/aria-controls on accordions/menus, visible focus rings.
+- Close every tag. Valid CSS only.
 
-## What "generic" means here, explicitly
-This prompt must produce correct output whether the input image is a SaaS
-product page, a broadband/telecom page (like an ISP plans page), an e-commerce
-product launch page, a course/webinar signup page, or a B2B lead-gen page.
-The only fixed things are the *process* (audit → tokens → build → placeholders
-→ raw output) and the *output contract* (single self-contained HTML file).
-The *content and structure* must always come from the image, never from a
-template.`;
+## Generic
+Works for SaaS, telecom/ISP, e-commerce, course, or B2B pages. Content and structure always come from the audit + screenshot — never from a fixed template.`;
 
-export function streamLandingHtml({ data, mimeType }) {
+export const FALLBACK_BUILD_SYSTEM_PROMPT = `You are a front-end engineer who converts a landing page screenshot into a single production HTML file.
+Derive structure and copy only from the image. Use Tailwind CDN (https://cdn.tailwindcss.com), Google Fonts if needed, Unsplash images for photo slots (https://source.unsplash.com/1600x900/?keywords), vanilla JS for interactivity.
+Return ONLY <!DOCTYPE html>…</html>. No markdown. No emoji icons. No data:image/svg+xml. Full-bleed hero, exact visible copy, mobile-responsive.`;
+
+function model() {
+  return MODEL();
+}
+
+/**
+ * Pass 1: structured design audit (non-streaming).
+ * Returns parsed object or null if the model response cannot be parsed.
+ */
+export async function auditLandingScreenshot({ data, mimeType }) {
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-  return ai.models.generateContentStream({
-    model: process.env.GEMINI_MODEL || "gemini-3.5-flash",
+  const response = await ai.models.generateContent({
+    model: model(),
     contents: [
       {
         role: "user",
         parts: [
           { inlineData: { data, mimeType } },
-          { text: "Recreate this landing page as a single self-contained HTML file." },
+          {
+            text: "Audit this landing page screenshot and return ONLY the JSON design system object.",
+          },
         ],
       },
     ],
     config: {
-      systemInstruction: LANDING_SYSTEM_PROMPT,
+      systemInstruction: AUDIT_SYSTEM_PROMPT,
+      temperature: 0.1,
+      responseMimeType: "application/json",
+    },
+  });
+
+  const text = response?.text ?? "";
+  return text;
+}
+
+/**
+ * Pass 2: stream full HTML using audit as design system.
+ * @param {{ data: string, mimeType: string, audit: object|null }}
+ */
+export function streamLandingHtml({ data, mimeType, audit = null }) {
+  const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const hasAudit = audit && typeof audit === "object" && Array.isArray(audit.sections);
+
+  const parts = [{ inlineData: { data, mimeType } }];
+  if (hasAudit) {
+    parts.push({
+      text: `Design system audit JSON (follow this as source of truth):\n${JSON.stringify(audit)}`,
+    });
+    parts.push({
+      text: "Build this landing page as a single self-contained HTML file using Tailwind CDN, Unsplash images, and the audit tokens/sections.",
+    });
+  } else {
+    parts.push({
+      text: "Recreate this landing page as a single self-contained HTML file using Tailwind CDN and Unsplash for photos.",
+    });
+  }
+
+  return ai.models.generateContentStream({
+    model: model(),
+    contents: [{ role: "user", parts }],
+    config: {
+      systemInstruction: hasAudit ? BUILD_SYSTEM_PROMPT : FALLBACK_BUILD_SYSTEM_PROMPT,
       temperature: 0.2,
     },
   });

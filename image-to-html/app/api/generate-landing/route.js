@@ -1,10 +1,12 @@
-import { streamLandingHtml } from "@/lib/geminiLanding";
+import { auditLandingScreenshot, streamLandingHtml } from "@/lib/geminiLanding";
 import { withRetry, withTimeout } from "@/lib/retry";
 import { friendlyMessage } from "@/lib/geminiErrors";
 import { logGeneration } from "@/lib/logger";
+import { parseAuditJson } from "@/lib/landingHtmlPostprocess";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+const AUDIT_TIMEOUT_MS = 45000;
 const FIRST_CHUNK_TIMEOUT_MS = 60000;
 
 function isValidLandingHtml(rawHtml) {
@@ -36,11 +38,13 @@ export async function POST(request) {
   }
 
   const base64 = Buffer.from(await file.arrayBuffer()).toString("base64");
+  const mimeType = file.type;
 
   const t0 = Date.now();
   const metrics = {
     rawBytesTotal: file.size,
     retryCount: 0,
+    auditOk: false,
   };
 
   const encoder = new TextEncoder();
@@ -48,12 +52,37 @@ export async function POST(request) {
     async start(controller) {
       const send = (evt) => controller.enqueue(encoder.encode(JSON.stringify(evt) + "\n"));
       try {
+        // Pass 1 — design audit
+        send({ type: "status", stage: "analyzing_design", message: "Analyzing design…" });
+        let audit = null;
+        try {
+          const auditRaw = await withRetry(
+            () =>
+              withTimeout(
+                auditLandingScreenshot({ data: base64, mimeType }),
+                AUDIT_TIMEOUT_MS,
+                "design audit"
+              ),
+            { onRetry: () => { metrics.retryCount += 1; } }
+          );
+          audit = parseAuditJson(auditRaw);
+          metrics.auditOk = Boolean(audit);
+          if (audit) {
+            send({ type: "audit", audit });
+          }
+        } catch (auditErr) {
+          // Fall through to Pass 2 without audit
+          metrics.auditError = auditErr?.message;
+          metrics.auditOk = false;
+        }
+
+        // Pass 2 — HTML build
+        send({ type: "status", stage: "building_page", message: "Building page…" });
         const genStart = Date.now();
         const { iterator, first } = await withRetry(
-          () => startLandingStream({ data: base64, mimeType: file.type }),
+          () => startLandingStream({ data: base64, mimeType, audit }),
           { onRetry: () => { metrics.retryCount += 1; } }
         );
-        send({ type: "status", stage: "generating_layout", message: "Generating layout…" });
 
         let rawHtml = "";
         if (first?.value?.text) {
@@ -102,9 +131,9 @@ export async function POST(request) {
   });
 }
 
-async function startLandingStream({ data, mimeType }) {
+async function startLandingStream({ data, mimeType, audit }) {
   const geminiStream = await withTimeout(
-    streamLandingHtml({ data, mimeType }),
+    streamLandingHtml({ data, mimeType, audit }),
     FIRST_CHUNK_TIMEOUT_MS,
     "landing stream start"
   );

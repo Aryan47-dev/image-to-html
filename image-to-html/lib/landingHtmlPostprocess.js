@@ -26,3 +26,38 @@ export function isCompleteHtmlDocument(html) {
   const trimmed = html.trim();
   return /<!DOCTYPE\s+html/i.test(trimmed) && /<\/html>\s*$/i.test(trimmed);
 }
+
+/** Strip markdown fences around model JSON/text. */
+export function stripModelFences(text) {
+  if (typeof text !== "string") return "";
+  return text
+    .replace(/^\s*```(?:json|html)?\s*\n?/i, "")
+    .replace(/\n?```\s*$/i, "")
+    .trim();
+}
+
+/**
+ * Parse Pass-1 audit JSON. Returns object or null.
+ */
+export function parseAuditJson(raw) {
+  const cleaned = stripModelFences(raw);
+  if (!cleaned) return null;
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (!parsed || typeof parsed !== "object") return null;
+    if (!Array.isArray(parsed.sections)) return null;
+    return parsed;
+  } catch {
+    // Try to extract first {...} block if model added noise
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start === -1 || end <= start) return null;
+    try {
+      const parsed = JSON.parse(cleaned.slice(start, end + 1));
+      if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.sections)) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+}

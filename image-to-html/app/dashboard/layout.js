@@ -3,7 +3,7 @@ import { logout } from "@/lib/actions";
 
 export default function DashboardLayout({ children }) {
   return (
-    <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-12">
+    <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-12">
       <div className="mb-8 flex items-center justify-between gap-4">
         <DashboardNav />
         <form action={logout}>
