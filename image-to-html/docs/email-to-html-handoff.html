@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Email to HTML — Team Handoff</title>
+  <style>
+    @page { size: A4; margin: 14mm 16mm; }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      font-family: Calibri, "Segoe UI", Arial, sans-serif;
+      font-size: 10.5pt;
+      line-height: 1.35;
+      color: #1a1a1a;
+    }
+    h1 {
+      font-size: 16pt;
+      margin: 0 0 4px;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      color: #444;
+      margin: 0 0 12px;
+      font-size: 10.5pt;
+    }
+    h2 {
+      font-size: 11pt;
+      margin: 11px 0 5px;
+      padding-bottom: 2px;
+      border-bottom: 1px solid #d0d0d0;
+      color: #111;
+    }
+    ol, ul { margin: 4px 0 0 18px; padding: 0; }
+    li { margin: 2px 0; }
+    p { margin: 0 0 6px; }
+    code {
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 9.5pt;
+      background: #f3f3f3;
+      padding: 1px 4px;
+      border-radius: 2px;
+    }
+    pre {
+      margin: 6px 0;
+      padding: 6px 10px;
+      background: #f5f5f5;
+      border: 1px solid #e2e2e2;
+      border-radius: 3px;
+      font-family: Consolas, "Courier New", monospace;
+      font-size: 9.5pt;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 4px;
+      font-size: 10pt;
+    }
+    th, td {
+      border: 1px solid #ccc;
+      padding: 4px 7px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f0f0f0; font-weight: 600; }
+    .meta { color: #555; }
+    .kicker {
+      font-size: 8.5pt;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #555;
+      margin-bottom: 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="kicker">Internal · Email Production</div>
+  <h1>Email to HTML — Team Handoff</h1>
+  <p class="sub">Convert an email design into production-ready, email-safe HTML (table layout and inline styles) for Gmail, Outlook, and Apple Mail.</p>
+  <p class="meta"><strong>Project folder:</strong> <code>image-to-html</code> &nbsp;·&nbsp; <strong>URL:</strong> http://localhost:3000</p>
+
+  <h2>1. Start the application</h2>
+  <ol>
+    <li>Open a terminal in <code>image-to-html</code>.</li>
+    <li>Confirm <code>.env.local</code> contains <code>GEMINI_API_KEY</code>. Optional: <code>GEMINI_MODEL=gemini-3.5-flash</code>.</li>
+    <li>Run <code>npm run dev</code>, then open http://localhost:3000.</li>
+    <li>Sign in with username <code>admin</code> and password <code>ChangeMe123!</code>.</li>
+  </ol>
+
+  <h2>2. Generate HTML</h2>
+  <ol>
+    <li>Upload or paste the email creative (PNG, JPEG, WebP, or GIF; maximum 10MB).</li>
+    <li><strong>Optional:</strong> Paste hosted image URLs, one per line, in the same top-to-bottom order as they appear in the design. Each URL is assigned in that order. Remaining image slots use placeholders. URLs must use <code>http://</code> or <code>https://</code>.</li>
+    <li><strong>Client:</strong> <em>None (full HTML)</em> produces a complete email document. <em>Aster</em> produces promotional content only; the application wraps it in the Aster header and footer.</li>
+    <li>Select <strong>Generate HTML</strong>. Wait until generation completes. Use <strong>Stop</strong> to cancel.</li>
+    <li>Review <strong>Preview</strong>, then <strong>Code</strong>. Use <strong>Copy</strong> or <strong>Download</strong> (<code>email.html</code>).</li>
+    <li>Select <strong>Regenerate</strong> if layout, copy, or imagery needs another pass.</li>
+  </ol>
+  <p>Provide a complete, high-resolution creative for best results.</p>
+
+  <h2>3. Rate limiting or quota errors</h2>
+  <p>Typical messages include rate limiting, high demand, or daily quota exceeded. Wait briefly and retry first; transient failures are retried automatically.</p>
+  <p>If errors persist, change the model in <code>image-to-html/.env.local</code>:</p>
+  <pre>GEMINI_MODEL=gemini-2.5-flash</pre>
+  <p>If this variable is omitted, the default is <code>gemini-3.5-flash</code>. Restart the development server (<code>Ctrl+C</code>, then <code>npm run dev</code>). Environment changes apply only after restart.</p>
+  <p>Use a model ID enabled on the Google AI Studio project (for example <code>gemini-2.5-flash</code> or <code>gemini-2.0-flash</code>) that still has available quota. If the daily free-tier quota is exhausted, wait for reset or enable billing. Switching models helps only when the new model still has quota. If the server reports a missing API key, add <code>GEMINI_API_KEY</code> to <code>.env.local</code> and restart.</p>
+
+  <h2>4. Troubleshooting</h2>
+  <table>
+    <thead>
+      <tr><th>Issue</th><th>Action</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Sign-in failure</td><td>Use <code>admin</code> / <code>ChangeMe123!</code></td></tr>
+      <tr><td>File rejected</td><td>Keep the creative at or below 10MB</td></tr>
+      <tr><td>Empty or invalid HTML</td><td>Regenerate; verify API key and model</td></tr>
+      <tr><td>Duplicate Aster header</td><td>Confirm <strong>Aster</strong> is selected</td></tr>
+      <tr><td>Incorrect product imagery</td><td>Correct URL order (top to bottom)</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

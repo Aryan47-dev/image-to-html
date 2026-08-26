@@ -37,6 +37,29 @@ export function stripModelFences(text) {
 }
 
 /**
+ * Stitch shell + section fragments + scripts into one HTML document.
+ */
+export function assembleLandingDocument({ shell, sections, scripts }) {
+  let open = stripModelFences(shell || "");
+  open = open.replace(/<\/body>\s*<\/html>\s*$/i, "").trim();
+  if (!/<body[^>]*>/i.test(open)) {
+    open = `${open}\n<body>`;
+  }
+
+  const body = (sections || [])
+    .map((s) => stripModelFences(s))
+    .filter(Boolean)
+    .join("\n\n");
+
+  let js = stripModelFences(scripts || "");
+  if (js && !/<script/i.test(js)) {
+    js = `<script>\n${js}\n</script>`;
+  }
+
+  return `${open}\n${body}\n${js}\n</body>\n</html>\n`;
+}
+
+/**
  * Parse Pass-1 audit JSON. Returns object or null.
  */
 export function parseAuditJson(raw) {

@@ -5,6 +5,7 @@ import {
   isCompleteHtmlDocument,
   postprocessLandingHtml,
 } from "@/lib/landingHtmlPostprocess";
+import { compressImageIfNeeded } from "@/lib/compressImage";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -16,7 +17,11 @@ function stripFences(s) {
 const STAGE_LABELS = {
   uploading: "Uploading…",
   analyzing_design: "Analyzing design…",
+  building_shell: "Building page shell…",
+  building_section: "Building section…",
+  building_scripts: "Adding interactivity…",
   building_page: "Building page…",
+  polishing: "Polishing to match screenshot…",
   generating_layout: "Generating layout…",
   completed: "Completed",
 };
@@ -28,6 +33,7 @@ export default function LandingRecreator() {
   const [previewHtml, setPreviewHtml] = useState("");
   const [status, setStatus] = useState("idle");
   const [stage, setStage] = useState("idle");
+  const [stageMessage, setStageMessage] = useState("");
   const [error, setError] = useState("");
   const [view, setView] = useState("preview");
   const [copied, setCopied] = useState(false);
@@ -47,29 +53,33 @@ export default function LandingRecreator() {
     return processed;
   }
 
-  function handleFile(next) {
+  async function handleFile(next) {
     if (!next) return;
     if (!ALLOWED_TYPES.includes(next.type)) {
       setError(`Unsupported file type: ${next.type || "unknown"}. Use PNG, JPEG, WebP, or GIF.`);
       setStatus("error");
       return;
     }
-    if (next.size > MAX_BYTES) {
-      setError("Image is larger than 10MB.");
-      setStatus("error");
-      return;
-    }
     abortRef.current?.abort();
-    setFile(next);
-    setImageUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return URL.createObjectURL(next);
-    });
-    setCodeHtml("");
-    setPreviewHtml("");
-    rawRef.current = "";
     setError("");
-    setStatus("idle");
+    try {
+      const { file: ready, compressed } = await compressImageIfNeeded(next, MAX_BYTES);
+      setFile(ready);
+      setImageUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(ready);
+      });
+      setCodeHtml("");
+      setPreviewHtml("");
+      rawRef.current = "";
+      setStatus("idle");
+      if (compressed) {
+        setError("");
+      }
+    } catch (err) {
+      setError(err.message || "Image is larger than 10MB.");
+      setStatus("error");
+    }
   }
 
   useEffect(() => {
@@ -104,6 +114,7 @@ export default function LandingRecreator() {
     abortRef.current = controller;
     setStatus("streaming");
     setStage("uploading");
+    setStageMessage("Uploading…");
     setError("");
     setCodeHtml("");
     setPreviewHtml("");
@@ -127,6 +138,7 @@ export default function LandingRecreator() {
       const handleEvent = (evt) => {
         if (evt.type === "status") {
           setStage(evt.stage);
+          setStageMessage(evt.message || "");
         } else if (evt.type === "audit") {
           // Audit received — keep analyzing/building UX; no UI dump needed
         } else if (evt.type === "html_chunk") {
@@ -255,7 +267,7 @@ export default function LandingRecreator() {
           <div className="py-8">
             <p className="font-medium">Drop a landing page screenshot here</p>
             <p className="mt-1 text-sm text-gray-500">
-              or click to browse, or paste from clipboard — PNG, JPEG, WebP, GIF up to 10MB
+              or click to browse, or paste from clipboard — PNG, JPEG, WebP, GIF (large files are compressed automatically)
             </p>
           </div>
         )}
@@ -281,7 +293,7 @@ export default function LandingRecreator() {
         {streaming && (
           <span className="flex items-center gap-2 text-sm text-gray-500">
             <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
-            {STAGE_LABELS[stage] ?? "Generating…"}
+            {stageMessage || STAGE_LABELS[stage] || "Generating…"}
           </span>
         )}
       </div>
@@ -295,7 +307,7 @@ export default function LandingRecreator() {
       {streaming && !hasOutput && (
         <div className="flex items-center gap-3 rounded-xl border border-gray-200 bg-gray-50 px-4 py-8 text-sm text-gray-500 dark:border-gray-800 dark:bg-gray-900">
           <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
-          {STAGE_LABELS[stage] ?? "Generating…"}
+          {stageMessage || STAGE_LABELS[stage] || "Generating…"}
         </div>
       )}
 
@@ -375,9 +387,7 @@ export default function LandingRecreator() {
               <div className="flex h-[70vh] flex-col items-center justify-center gap-3 bg-gray-50 text-gray-500 dark:bg-gray-900">
                 <span className="h-2 w-2 animate-pulse rounded-full bg-blue-500" />
                 <p className="text-sm">
-                  {STAGE_LABELS[stage] === "Analyzing design…"
-                    ? "Analyzing design…"
-                    : "Building preview… switch to Code to watch the HTML stream."}
+                  {stageMessage || STAGE_LABELS[stage] || "Building preview… switch to Code to watch the HTML stream."}
                 </p>
               </div>
             )

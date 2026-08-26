@@ -1,17 +1,33 @@
-import { auditLandingScreenshot, streamLandingHtml } from "@/lib/geminiLanding";
+import {
+  auditLandingScreenshot,
+  generateLandingSection,
+  generateLandingShell,
+  generateLandingScripts,
+  polishLandingHtml,
+  streamLandingHtml,
+} from "@/lib/geminiLanding";
 import { withRetry, withTimeout } from "@/lib/retry";
 import { friendlyMessage } from "@/lib/geminiErrors";
 import { logGeneration } from "@/lib/logger";
-import { parseAuditJson } from "@/lib/landingHtmlPostprocess";
+import { assembleLandingDocument, parseAuditJson } from "@/lib/landingHtmlPostprocess";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const AUDIT_TIMEOUT_MS = 45000;
+const SECTION_TIMEOUT_MS = 45000;
+const POLISH_TIMEOUT_MS = 60000;
 const FIRST_CHUNK_TIMEOUT_MS = 60000;
 
 function isValidLandingHtml(rawHtml) {
   const trimmed = rawHtml.trim();
   return /<!DOCTYPE\s+html/i.test(trimmed) || /^<html[\s>]/i.test(trimmed);
+}
+
+function callLabel(section) {
+  const id = section?.id || "section";
+  const headline = section?.copy?.headline;
+  if (headline) return `Building ${id}…`;
+  return `Building ${id}…`;
 }
 
 export async function POST(request) {
@@ -45,6 +61,8 @@ export async function POST(request) {
     rawBytesTotal: file.size,
     retryCount: 0,
     auditOk: false,
+    sectionCount: 0,
+    polished: false,
   };
 
   const encoder = new TextEncoder();
@@ -52,7 +70,6 @@ export async function POST(request) {
     async start(controller) {
       const send = (evt) => controller.enqueue(encoder.encode(JSON.stringify(evt) + "\n"));
       try {
-        // Pass 1 — design audit
         send({ type: "status", stage: "analyzing_design", message: "Analyzing design…" });
         let audit = null;
         try {
@@ -67,37 +84,28 @@ export async function POST(request) {
           );
           audit = parseAuditJson(auditRaw);
           metrics.auditOk = Boolean(audit);
-          if (audit) {
-            send({ type: "audit", audit });
-          }
+          if (audit) send({ type: "audit", audit });
         } catch (auditErr) {
-          // Fall through to Pass 2 without audit
           metrics.auditError = auditErr?.message;
           metrics.auditOk = false;
         }
 
-        // Pass 2 — HTML build
-        send({ type: "status", stage: "building_page", message: "Building page…" });
         const genStart = Date.now();
-        const { iterator, first } = await withRetry(
-          () => startLandingStream({ data: base64, mimeType, audit }),
-          { onRetry: () => { metrics.retryCount += 1; } }
-        );
-
         let rawHtml = "";
-        if (first?.value?.text) {
-          rawHtml += first.value.text;
-          send({ type: "html_chunk", text: first.value.text });
+
+        if (audit?.sections?.length) {
+          rawHtml = await buildBySections({
+            data: base64,
+            mimeType,
+            audit,
+            send,
+            metrics,
+          });
+          send({ type: "html_final", text: rawHtml });
+        } else {
+          send({ type: "status", stage: "building_page", message: "Building page…" });
+          rawHtml = await collectStream({ data: base64, mimeType, audit, send, metrics });
         }
-        if (!first?.done) {
-          for await (const chunk of iteratorToAsyncGenerator(iterator)) {
-            if (chunk.text) {
-              rawHtml += chunk.text;
-              send({ type: "html_chunk", text: chunk.text });
-            }
-          }
-        }
-        metrics.generationMs = Date.now() - genStart;
 
         if (!isValidLandingHtml(rawHtml)) {
           const e = new Error(
@@ -109,6 +117,28 @@ export async function POST(request) {
           throw e;
         }
 
+        send({ type: "status", stage: "polishing", message: "Polishing to match screenshot…" });
+        try {
+          const polished = await withRetry(
+            () =>
+              withTimeout(
+                polishLandingHtml({ data: base64, mimeType, html: rawHtml }),
+                POLISH_TIMEOUT_MS,
+                "polish"
+              ),
+            { onRetry: () => { metrics.retryCount += 1; } }
+          );
+          if (isValidLandingHtml(polished)) {
+            rawHtml = polished;
+            metrics.polished = true;
+            send({ type: "html_final", text: polished });
+          }
+        } catch (polishErr) {
+          metrics.polishError = polishErr?.message;
+          // Keep unpolished HTML
+        }
+
+        metrics.generationMs = Date.now() - genStart;
         send({ type: "status", stage: "completed" });
         controller.close();
       } catch (err) {
@@ -129,6 +159,81 @@ export async function POST(request) {
       "X-Accel-Buffering": "no",
     },
   });
+}
+
+async function buildBySections({ data, mimeType, audit, send, metrics }) {
+  const sections = audit.sections;
+  metrics.sectionCount = sections.length;
+
+  send({ type: "status", stage: "building_shell", message: "Building page shell…" });
+  const shell = await withRetry(
+    () => withTimeout(generateLandingShell({ audit }), SECTION_TIMEOUT_MS, "shell"),
+    { onRetry: () => { metrics.retryCount += 1; } }
+  );
+  send({ type: "html_chunk", text: shell.endsWith("\n") ? shell : `${shell}\n` });
+
+  const fragments = [];
+  for (let i = 0; i < sections.length; i++) {
+    const section = sections[i];
+    send({
+      type: "status",
+      stage: "building_section",
+      message: callLabel(section),
+    });
+    const fragment = await withRetry(
+      () =>
+        withTimeout(
+          generateLandingSection({
+            data,
+            mimeType,
+            audit,
+            section,
+            index: i,
+            total: sections.length,
+          }),
+          SECTION_TIMEOUT_MS,
+          `section ${section.id || i}`
+        ),
+      { onRetry: () => { metrics.retryCount += 1; } }
+    );
+    fragments.push(fragment);
+    send({ type: "html_chunk", text: `\n${fragment}\n` });
+  }
+
+  send({ type: "status", stage: "building_scripts", message: "Adding interactivity…" });
+  let scripts = "";
+  try {
+    scripts = await withRetry(
+      () => withTimeout(generateLandingScripts({ audit }), SECTION_TIMEOUT_MS, "scripts"),
+      { onRetry: () => { metrics.retryCount += 1; } }
+    );
+    if (scripts) send({ type: "html_chunk", text: `\n${scripts}\n` });
+  } catch (scriptErr) {
+    metrics.scriptError = scriptErr?.message;
+  }
+
+  return assembleLandingDocument({ shell, sections: fragments, scripts });
+}
+
+async function collectStream({ data, mimeType, audit, send, metrics }) {
+  const { iterator, first } = await withRetry(
+    () => startLandingStream({ data, mimeType, audit }),
+    { onRetry: () => { metrics.retryCount += 1; } }
+  );
+  let rawHtml = "";
+  if (first?.value?.text) {
+    rawHtml += first.value.text;
+    send({ type: "html_chunk", text: first.value.text });
+  }
+  if (!first?.done) {
+    for await (const chunk of iteratorToAsyncGenerator(iterator)) {
+      if (chunk.text) {
+        rawHtml += chunk.text;
+        send({ type: "html_chunk", text: chunk.text });
+      }
+    }
+  }
+  return rawHtml;
 }
 
 async function startLandingStream({ data, mimeType, audit }) {
