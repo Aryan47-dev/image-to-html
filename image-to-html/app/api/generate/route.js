@@ -3,12 +3,14 @@ import { CLIENTS } from "@/lib/clients";
 import { withRetry, withTimeout } from "@/lib/retry";
 import { friendlyMessage } from "@/lib/geminiErrors";
 import { logGeneration } from "@/lib/logger";
+import { sanitizeCss } from "@/lib/emailCss";
 
 // 10MB raw; base64 inflates ~33%, keeping the request under Gemini's 20MB inline-data cap
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
 const MAX_IMAGE_URLS = 200;
 const MAX_URL_LENGTH = 2000;
+const MAX_CSS_CHARS = 80000;
 // Large/complex screenshots (tall, many image regions to describe) can
 // legitimately take Gemini well over 20s to produce a first token, especially
 // under the kind of load that also produces 503s.
@@ -58,6 +60,12 @@ export async function POST(request) {
     }
   }
 
+  const cssRaw = formData.get("css");
+  const css =
+    typeof cssRaw === "string" && cssRaw.trim()
+      ? sanitizeCss(cssRaw).slice(0, MAX_CSS_CHARS)
+      : "";
+
   const base64 = Buffer.from(await file.arrayBuffer()).toString("base64");
   const clientId = formData.get("client");
   const isKnownClient = typeof clientId === "string" && clientId !== "none" && CLIENTS[clientId];
@@ -65,6 +73,7 @@ export async function POST(request) {
   const t0 = Date.now();
   const metrics = {
     imageUrlCount: imageUrls.length,
+    cssChars: css.length,
     rawBytesTotal: file.size,
     retryCount: 0,
   };
@@ -76,7 +85,7 @@ export async function POST(request) {
       try {
         const genStart = Date.now();
         const { iterator, first } = await withRetry(
-          () => startLayoutStream({ data: base64, mimeType: file.type, fragment: Boolean(isKnownClient), imageUrls }),
+          () => startLayoutStream({ data: base64, mimeType: file.type, fragment: Boolean(isKnownClient), imageUrls, css }),
           { onRetry: () => { metrics.retryCount += 1; } }
         );
         send({ type: "status", stage: "generating_layout", message: "Generating layout…" });
@@ -124,9 +133,9 @@ export async function POST(request) {
   });
 }
 
-async function startLayoutStream({ data, mimeType, fragment, imageUrls }) {
+async function startLayoutStream({ data, mimeType, fragment, imageUrls, css }) {
   const geminiStream = await withTimeout(
-    streamEmailHtml({ data, mimeType, fragment, imageUrls }),
+    streamEmailHtml({ data, mimeType, fragment, imageUrls, css }),
     FIRST_CHUNK_TIMEOUT_MS,
     "layout stream start"
   );

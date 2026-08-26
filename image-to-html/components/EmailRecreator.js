@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { CLIENTS, CLIENT_OPTIONS } from "@/lib/clients";
+import { injectCssIntoHtml } from "@/lib/emailCss";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const ALLOWED_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -10,9 +11,10 @@ function stripFences(s) {
   return s.replace(/^\s*```(?:html)?\s*\n?/i, "").replace(/\n?```\s*$/, "");
 }
 
-function composeHtml(fragment, clientId) {
+function composeHtml(fragment, clientId, css) {
   const cfg = CLIENTS[clientId];
-  return cfg ? cfg.header + fragment + cfg.footer : fragment;
+  const html = cfg ? cfg.header + fragment + cfg.footer : fragment;
+  return injectCssIntoHtml(html, css);
 }
 
 function parseImageUrls(text) {
@@ -32,6 +34,7 @@ export default function EmailRecreator() {
   const [file, setFile] = useState(null);
   const [imageUrl, setImageUrl] = useState(null);
   const [imageUrlsText, setImageUrlsText] = useState("");
+  const [cssText, setCssText] = useState("");
   const [html, setHtml] = useState("");
   const [status, setStatus] = useState("idle"); // idle | streaming | done | error
   const [stage, setStage] = useState("idle");
@@ -46,6 +49,7 @@ export default function EmailRecreator() {
   const fileInputRef = useRef(null);
   const codeRef = useRef(null);
   const activeClientRef = useRef("none");
+  const activeCssRef = useRef("");
 
   function handleFile(next) {
     if (!next) return;
@@ -73,6 +77,8 @@ export default function EmailRecreator() {
 
   useEffect(() => {
     function onPaste(e) {
+      const tag = e.target?.tagName;
+      if (tag === "TEXTAREA" || tag === "INPUT") return;
       const item = [...(e.clipboardData?.items || [])].find((i) => i.kind === "image");
       if (item) handleFile(item.getAsFile());
     }
@@ -102,6 +108,7 @@ export default function EmailRecreator() {
     const controller = new AbortController();
     abortRef.current = controller;
     activeClientRef.current = client;
+    activeCssRef.current = cssText;
     setStatus("streaming");
     setStage("uploading");
     setError("");
@@ -113,6 +120,7 @@ export default function EmailRecreator() {
       fd.append("image", file);
       fd.append("client", client);
       fd.append("imageUrls", JSON.stringify(parseImageUrls(imageUrlsText)));
+      if (cssText.trim()) fd.append("css", cssText);
       const res = await fetch("/api/generate", {
         method: "POST",
         body: fd,
@@ -130,10 +138,10 @@ export default function EmailRecreator() {
           setStage(evt.stage);
         } else if (evt.type === "html_chunk") {
           rawRef.current += evt.text;
-          setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current));
+          setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current, activeCssRef.current));
         } else if (evt.type === "html_final") {
           rawRef.current = evt.text;
-          setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current));
+          setHtml(composeHtml(stripFences(rawRef.current), activeClientRef.current, activeCssRef.current));
           sawFinal = true;
         } else if (evt.type === "error") {
           throw new Error(evt.message);
@@ -202,52 +210,79 @@ export default function EmailRecreator() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div
-        onClick={() => fileInputRef.current?.click()}
-        onDragOver={(e) => e.preventDefault()}
-        onDragEnter={(e) => {
-          e.preventDefault();
-          setDragging(true);
-        }}
-        onDragLeave={() => setDragging(false)}
-        onDrop={(e) => {
-          e.preventDefault();
-          setDragging(false);
-          handleFile(e.dataTransfer.files?.[0]);
-        }}
-        className={`cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
-          dragging
-            ? "border-blue-500 bg-blue-500/10"
-            : "border-gray-300 hover:border-gray-400 dark:border-gray-700 dark:hover:border-gray-500"
-        }`}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
-          className="hidden"
-          onChange={(e) => handleFile(e.target.files?.[0])}
-        />
-        {imageUrl ? (
-          <div className="flex flex-col items-center gap-3">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={imageUrl}
-              alt="Uploaded email screenshot"
-              className="max-h-64 rounded-md border border-gray-200 shadow-sm dark:border-gray-700"
-            />
-            <p className="text-sm text-gray-500">
-              {file?.name} — click, drop, or paste to replace
-            </p>
-          </div>
-        ) : (
-          <div className="py-8">
-            <p className="font-medium">Drop an email screenshot here</p>
-            <p className="mt-1 text-sm text-gray-500">
-              or click to browse, or paste from clipboard — PNG, JPEG, WebP, GIF up to 10MB
-            </p>
-          </div>
-        )}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-stretch">
+        <div
+          onClick={() => fileInputRef.current?.click()}
+          onDragOver={(e) => e.preventDefault()}
+          onDragEnter={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            handleFile(e.dataTransfer.files?.[0]);
+          }}
+          className={`min-w-0 flex-1 cursor-pointer rounded-xl border-2 border-dashed p-6 text-center transition-colors ${
+            dragging
+              ? "border-blue-500 bg-blue-500/10"
+              : "border-gray-300 hover:border-gray-400 dark:border-gray-700 dark:hover:border-gray-500"
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            className="hidden"
+            onChange={(e) => handleFile(e.target.files?.[0])}
+          />
+          {imageUrl ? (
+            <div className="flex flex-col items-center gap-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={imageUrl}
+                alt="Uploaded email screenshot"
+                className="max-h-64 rounded-md border border-gray-200 shadow-sm dark:border-gray-700"
+              />
+              <p className="text-sm text-gray-500">
+                {file?.name} — click, drop, or paste to replace
+              </p>
+            </div>
+          ) : (
+            <div className="py-8">
+              <p className="font-medium">Drop an email screenshot here</p>
+              <p className="mt-1 text-sm text-gray-500">
+                or click to browse, or paste from clipboard — PNG, JPEG, WebP, GIF up to 10MB
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div
+          className="flex w-full shrink-0 flex-col sm:w-56"
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <label htmlFor="figma-css" className="mb-1.5 text-sm font-medium text-gray-700 dark:text-gray-300">
+            Figma CSS
+          </label>
+          <textarea
+            id="figma-css"
+            value={cssText}
+            onChange={(e) => setCssText(e.target.value)}
+            onClick={(e) => e.stopPropagation()}
+            onPaste={(e) => e.stopPropagation()}
+            placeholder="Paste CSS copied from Figma"
+            rows={8}
+            className="h-full min-h-[10.5rem] w-full resize-y rounded-xl border border-gray-300 bg-white px-3 py-2 font-mono text-xs leading-relaxed dark:border-gray-700 dark:bg-gray-900"
+          />
+          <p className="mt-1 text-xs text-gray-500">
+            {cssText.trim()
+              ? `${cssText.length.toLocaleString()} chars — applied on generate`
+              : "Optional — colors, type, and spacing from Inspect"}
+          </p>
+        </div>
       </div>
 
       <div className="flex flex-col gap-1.5">
